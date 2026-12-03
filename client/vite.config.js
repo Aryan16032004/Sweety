@@ -3,4 +3,6 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
+  // Read VITE_* environment variables from the shared root sweety/.env file
+  envDir: '..',
 });
