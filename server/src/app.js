@@ -7,6 +7,9 @@ const cors = require('cors');
 // We load it here as well as in index.js so tests that import app.js directly still get env vars.
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
+const authRoutes = require('./routes/authRoutes');
+const errorHandler = require('./middleware/errorHandler');
+
 // We build and export the Express app separately from index.js (which calls app.listen).
 // This lets Supertest import `app` directly in tests without starting a live network port.
 const app = express();
@@ -26,17 +29,15 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok' });
 });
 
+// Authentication routes: POST /auth/register and POST /auth/login
+app.use('/auth', authRoutes);
+
 // Catch-all 404 handler for unknown routes
 app.use((req, res) => {
   res.status(404).json({ error: 'Route not found.' });
 });
 
-// Global error handler (Express recognizes 4 parameters as an error-handling middleware)
-app.use((err, req, res, next) => {
-  console.error('Unhandled server error:', err);
-  res.status(err.status || 500).json({
-    error: err.message || 'Internal server error.',
-  });
-});
+// Centralized error handler (must be registered last)
+app.use(errorHandler);
 
 module.exports = app;
