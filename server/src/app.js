@@ -8,6 +8,8 @@ const cors = require('cors');
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 const authRoutes = require('./routes/authRoutes');
+const readingRoutes = require('./routes/readingRoutes');
+const reportRoutes = require('./routes/reportRoutes');
 const errorHandler = require('./middleware/errorHandler');
 
 // We build and export the Express app separately from index.js (which calls app.listen).
@@ -31,6 +33,12 @@ app.get('/health', (req, res) => {
 
 // Authentication routes: POST /auth/register and POST /auth/login
 app.use('/auth', authRoutes);
+
+// Protected blood glucose reading routes
+app.use('/readings', readingRoutes);
+
+// Protected blood glucose report routes
+app.use('/reports', reportRoutes);
 
 // Catch-all 404 handler for unknown routes
 app.use((req, res) => {
