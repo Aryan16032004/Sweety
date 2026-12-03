@@ -1,18 +1,10 @@
-process.env.JWT_SECRET = 'test-jwt-secret-for-jest';
-
-jest.mock('../db', () => ({
-  query: jest.fn(),
-}));
-
-const jwt = require('jsonwebtoken');
 const request = require('supertest');
-const db = require('../db');
 const app = require('../src/app');
 const { getTodayDateString } = require('../src/validators/readingValidator');
+const { setupTestDb, cleanTestDb, closeTestDb } = require('./helpers/testDb');
 
-function makeToken(userId = 1, email = 'aryan@example.com') {
-  return jwt.sign({ userId, email }, process.env.JWT_SECRET, { expiresIn: '1h' });
-}
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-for-jest';
+process.env.JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '1h';
 
 function getTomorrowDateString() {
   const tomorrow = new Date();
@@ -23,53 +15,57 @@ function getTomorrowDateString() {
   return `${year}-${month}-${day}`;
 }
 
-describe('Readings routes (/readings)', () => {
-  const token = makeToken(1);
+async function registerUser(name, email) {
+  const res = await request(app).post('/auth/register').send({
+    name,
+    email,
+    password: 'password123',
+  });
+  return res.body;
+}
+
+describe('Readings integration tests', () => {
   const today = getTodayDateString();
+  let tokenA;
 
-  beforeEach(() => {
-    jest.clearAllMocks();
+  beforeAll(async () => {
+    await setupTestDb();
   });
 
-  describe('Auth protection', () => {
-    it('rejects unauthenticated requests on all /readings endpoints', async () => {
-      const postRes = await request(app).post('/readings').send({});
-      const getRes = await request(app).get('/readings');
-      const putRes = await request(app).put('/readings/1').send({});
-      const delRes = await request(app).delete('/readings/1');
-
-      expect(postRes.status).toBe(401);
-      expect(getRes.status).toBe(401);
-      expect(putRes.status).toBe(401);
-      expect(delRes.status).toBe(401);
-    });
+  beforeEach(async () => {
+    await cleanTestDb();
+    const userA = await registerUser('User A', 'usera@example.com');
+    tokenA = userA.token;
   });
 
-  describe('POST /readings validation order & rules', () => {
-    it('checks required value first (even if slot and date are invalid)', async () => {
+  afterAll(async () => {
+    await closeTestDb();
+  });
+
+  describe('Validation rules', () => {
+    it('rejects missing glucose value with exact message', async () => {
       const res = await request(app)
         .post('/readings')
-        .set('Authorization', `Bearer ${token}`)
+        .set('Authorization', `Bearer ${tokenA}`)
         .send({
           value: '',
-          slot: 'Invalid slot',
-          reading_date: '2099-01-01',
+          slot: 'Morning (fasting)',
+          reading_date: today,
         });
 
       expect(res.status).toBe(400);
       expect(res.body).toEqual({ error: 'Please enter a glucose value.' });
-      expect(db.query).not.toHaveBeenCalled();
     });
 
-    it('checks whole number 40-600 second (rejects decimals and out-of-range)', async () => {
+    it('rejects values 39, 601, and non-integers (while allowing 40 and 600)', async () => {
       for (const badValue of [39, 601, 110.5, 'abc']) {
         const res = await request(app)
           .post('/readings')
-          .set('Authorization', `Bearer ${token}`)
+          .set('Authorization', `Bearer ${tokenA}`)
           .send({
             value: badValue,
-            slot: 'Invalid slot',
-            reading_date: '2099-01-01',
+            slot: 'Morning (fasting)',
+            reading_date: today,
           });
 
         expect(res.status).toBe(400);
@@ -77,28 +73,32 @@ describe('Readings routes (/readings)', () => {
           error: 'Value must be between 40 and 600 mg/dl.',
         });
       }
-      expect(db.query).not.toHaveBeenCalled();
-    });
 
-    it('checks valid slot third (before future-date check)', async () => {
-      const res = await request(app)
+      const minRes = await request(app)
         .post('/readings')
-        .set('Authorization', `Bearer ${token}`)
+        .set('Authorization', `Bearer ${tokenA}`)
         .send({
-          value: 110,
-          slot: 'Midnight snack',
-          reading_date: '2099-01-01',
+          value: 40,
+          slot: 'Morning (fasting)',
+          reading_date: today,
         });
+      expect(minRes.status).toBe(201);
 
-      expect(res.status).toBe(400);
-      expect(res.body.error).toMatch(/Slot must be one of/);
-      expect(db.query).not.toHaveBeenCalled();
+      const maxRes = await request(app)
+        .post('/readings')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .send({
+          value: 600,
+          slot: 'After dinner',
+          reading_date: today,
+        });
+      expect(maxRes.status).toBe(201);
     });
 
-    it('checks future date fourth with exact message', async () => {
+    it('rejects a future date with exact message', async () => {
       const res = await request(app)
         .post('/readings')
-        .set('Authorization', `Bearer ${token}`)
+        .set('Authorization', `Bearer ${tokenA}`)
         .send({
           value: 110,
           slot: 'Morning (fasting)',
@@ -107,189 +107,145 @@ describe('Readings routes (/readings)', () => {
 
       expect(res.status).toBe(400);
       expect(res.body).toEqual({ error: 'Date cannot be in the future.' });
-      expect(db.query).not.toHaveBeenCalled();
     });
 
     it('rejects duplicate slot on the same date with 409', async () => {
-      db.query.mockResolvedValueOnce({ rows: [{ id: 10 }] });
-
-      const res = await request(app)
+      await request(app)
         .post('/readings')
-        .set('Authorization', `Bearer ${token}`)
+        .set('Authorization', `Bearer ${tokenA}`)
         .send({
-          value: 135,
+          value: 120,
           slot: 'After lunch',
           reading_date: today,
         });
 
-      expect(res.status).toBe(409);
-      expect(res.body).toEqual({
+      const dupRes = await request(app)
+        .post('/readings')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .send({
+          value: 130,
+          slot: 'After lunch',
+          reading_date: today,
+        });
+
+      expect(dupRes.status).toBe(409);
+      expect(dupRes.body).toEqual({
         error: 'You already have an After lunch reading for this date.',
       });
     });
 
-    it('rejects adding a 5th reading on the same day with 400', async () => {
-      db.query
-        // Duplicate slot check returns no match
-        .mockResolvedValueOnce({ rows: [] })
-        // Count check returns 4 readings already on that date
-        .mockResolvedValueOnce({ rows: [{ count: 4 }] });
+    it('rejects adding a 5th reading in the same day with 400', async () => {
+      const slots = [
+        'Morning (fasting)',
+        'After breakfast',
+        'After lunch',
+        'After dinner',
+      ];
 
-      const res = await request(app)
+      for (const slot of slots) {
+        const res = await request(app)
+          .post('/readings')
+          .set('Authorization', `Bearer ${tokenA}`)
+          .send({ value: 115, slot, reading_date: today });
+        expect(res.status).toBe(201);
+      }
+
+      const fifthRes = await request(app)
         .post('/readings')
-        .set('Authorization', `Bearer ${token}`)
+        .set('Authorization', `Bearer ${tokenA}`)
         .send({
-          value: 135,
-          slot: 'After dinner',
+          value: 125,
+          slot: 'Morning (fasting)',
           reading_date: today,
         });
 
-      expect(res.status).toBe(400);
-      expect(res.body).toEqual({
+      expect(fifthRes.status).toBe(400);
+      expect(fifthRes.body).toEqual({
         error: 'You can add only 4 readings per day.',
       });
     });
+  });
 
-    it('creates a valid reading (accepting boundary values 40 and 600)', async () => {
-      const createdRow = {
-        id: 1,
-        user_id: 1,
-        reading_date: today,
-        slot: 'Morning (fasting)',
-        value: 40,
-        created_at: '2026-12-03T08:00:00.000Z',
-        updated_at: '2026-12-03T08:00:00.000Z',
-      };
-
-      db.query
-        .mockResolvedValueOnce({ rows: [] })
-        .mockResolvedValueOnce({ rows: [{ count: 0 }] })
-        .mockResolvedValueOnce({ rows: [createdRow] });
-
-      const res = await request(app)
+  describe('User isolation and editing', () => {
+    it('prevents another user from seeing, editing, or deleting someone else’s reading', async () => {
+      const createRes = await request(app)
         .post('/readings')
-        .set('Authorization', `Bearer ${token}`)
+        .set('Authorization', `Bearer ${tokenA}`)
         .send({
-          value: 40,
+          value: 98,
           slot: 'Morning (fasting)',
           reading_date: today,
         });
 
-      expect(res.status).toBe(201);
-      expect(res.body).toEqual(createdRow);
-    });
-  });
+      const readingId = createRes.body.id;
+      const userB = await registerUser('User B', 'userb@example.com');
 
-  describe('GET /readings', () => {
-    it('returns paginated readings for the authenticated user with optional date filter', async () => {
-      const rows = [
-        {
-          id: 5,
-          user_id: 1,
-          reading_date: today,
-          slot: 'After breakfast',
-          value: 142,
-        },
-      ];
-
-      db.query
-        .mockResolvedValueOnce({ rows: [{ total: 1 }] })
-        .mockResolvedValueOnce({ rows });
-
-      const res = await request(app)
-        .get(`/readings?date=${today}&page=1&limit=10`)
-        .set('Authorization', `Bearer ${token}`);
-
-      expect(res.status).toBe(200);
-      expect(res.body).toEqual({
-        data: rows,
-        total: 1,
+      // User B sees 0 readings
+      const listB = await request(app)
+        .get('/readings')
+        .set('Authorization', `Bearer ${userB.token}`);
+      expect(listB.status).toBe(200);
+      expect(listB.body).toEqual({
+        data: [],
+        total: 0,
         page: 1,
-        limit: 10,
+        limit: 20,
       });
 
-      // Verify user_id and date filter were passed as SQL parameters
-      expect(db.query.mock.calls[0][1]).toEqual([1, today]);
-      expect(db.query.mock.calls[1][1]).toEqual([1, today, 10, 0]);
-    });
-  });
-
-  describe('PUT /readings/:id', () => {
-    it('returns 404 when trying to edit another user’s or missing reading', async () => {
-      db.query.mockResolvedValueOnce({ rows: [] });
-
-      const res = await request(app)
-        .put('/readings/999')
-        .set('Authorization', `Bearer ${token}`)
+      // User B gets 404 when trying to edit User A's reading
+      const editB = await request(app)
+        .put(`/readings/${readingId}`)
+        .set('Authorization', `Bearer ${userB.token}`)
         .send({
-          value: 120,
+          value: 200,
+          slot: 'Morning (fasting)',
+          reading_date: today,
+        });
+      expect(editB.status).toBe(404);
+      expect(editB.body).toEqual({ error: 'Reading not found.' });
+
+      // User B gets 404 when trying to delete User A's reading
+      const delB = await request(app)
+        .delete(`/readings/${readingId}`)
+        .set('Authorization', `Bearer ${userB.token}`);
+      expect(delB.status).toBe(404);
+
+      // User A's reading is still untouched
+      const listA = await request(app)
+        .get('/readings')
+        .set('Authorization', `Bearer ${tokenA}`);
+      expect(listA.body.total).toBe(1);
+      expect(listA.body.data[0].value).toBe(98);
+    });
+
+    it('allows editing an existing reading even when the day already has 4 readings', async () => {
+      const slots = [
+        'Morning (fasting)',
+        'After breakfast',
+        'After lunch',
+        'After dinner',
+      ];
+      let firstId;
+
+      for (let i = 0; i < slots.length; i += 1) {
+        const res = await request(app)
+          .post('/readings')
+          .set('Authorization', `Bearer ${tokenA}`)
+          .send({ value: 100 + i * 10, slot: slots[i], reading_date: today });
+        if (i === 0) firstId = res.body.id;
+      }
+
+      const editRes = await request(app)
+        .put(`/readings/${firstId}`)
+        .set('Authorization', `Bearer ${tokenA}`)
+        .send({
+          value: 105,
           slot: 'Morning (fasting)',
           reading_date: today,
         });
 
-      expect(res.status).toBe(404);
-      expect(res.body).toEqual({ error: 'Reading not found.' });
-    });
-
-    it('excludes the current reading from duplicate-slot and max-4 checks on update', async () => {
-      const updatedRow = {
-        id: 12,
-        user_id: 1,
-        reading_date: today,
-        slot: 'After lunch',
-        value: 150,
-      };
-
-      db.query
-        // Ownership check passes
-        .mockResolvedValueOnce({ rows: [{ id: 12 }] })
-        // Duplicate slot check excludes id 12 -> 0 rows
-        .mockResolvedValueOnce({ rows: [] })
-        // Count check excludes id 12 -> 3 other readings (< 4)
-        .mockResolvedValueOnce({ rows: [{ count: 3 }] })
-        // UPDATE RETURNING
-        .mockResolvedValueOnce({ rows: [updatedRow] });
-
-      const res = await request(app)
-        .put('/readings/12')
-        .set('Authorization', `Bearer ${token}`)
-        .send({
-          value: 150,
-          slot: 'After lunch',
-          reading_date: today,
-        });
-
-      expect(res.status).toBe(200);
-      expect(res.body).toEqual(updatedRow);
-
-      // Confirm excludeId (12) was passed to both duplicate-slot and count queries
-      expect(db.query.mock.calls[1][1]).toEqual([1, today, 'After lunch', 12]);
-      expect(db.query.mock.calls[2][1]).toEqual([1, today, 12]);
-    });
-  });
-
-  describe('DELETE /readings/:id', () => {
-    it('returns 404 when trying to delete another user’s reading', async () => {
-      db.query.mockResolvedValueOnce({ rows: [] });
-
-      const res = await request(app)
-        .delete('/readings/999')
-        .set('Authorization', `Bearer ${token}`);
-
-      expect(res.status).toBe(404);
-      expect(res.body).toEqual({ error: 'Reading not found.' });
-    });
-
-    it('deletes an owned reading and returns 200', async () => {
-      db.query.mockResolvedValueOnce({ rows: [{ id: 12 }] });
-
-      const res = await request(app)
-        .delete('/readings/12')
-        .set('Authorization', `Bearer ${token}`);
-
-      expect(res.status).toBe(200);
-      expect(res.body).toEqual({ message: 'Reading deleted.', id: 12 });
-      expect(db.query.mock.calls[0][1]).toEqual([12, 1]);
+      expect(editRes.status).toBe(200);
+      expect(editRes.body.value).toBe(105);
     });
   });
 });

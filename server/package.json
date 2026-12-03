@@ -6,8 +6,9 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
-    "test": "jest",
-    "migrate": "node db/migrate.js"
+    "test": "jest --runInBand",
+    "migrate": "node db/migrate.js",
+    "seed": "node db/seed.js"
   },
   "dependencies": {
     "bcrypt": "^5.1.1",

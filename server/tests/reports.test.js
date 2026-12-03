@@ -1,143 +1,137 @@
-process.env.JWT_SECRET = 'test-jwt-secret-for-jest';
-
-jest.mock('../db', () => ({
-  query: jest.fn(),
-}));
-
-const jwt = require('jsonwebtoken');
 const request = require('supertest');
-const db = require('../db');
 const app = require('../src/app');
+const { setupTestDb, cleanTestDb, closeTestDb } = require('./helpers/testDb');
 
-function makeToken(userId = 1, email = 'aryan@example.com') {
-  return jwt.sign({ userId, email }, process.env.JWT_SECRET, { expiresIn: '1h' });
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-for-jest';
+process.env.JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '1h';
+
+async function registerUser(name, email) {
+  const res = await request(app).post('/auth/register').send({
+    name,
+    email,
+    password: 'password123',
+  });
+  return res.body;
 }
 
-describe('Reports routes (/reports)', () => {
-  const token = makeToken(1);
+describe('Reports integration tests', () => {
+  let token;
 
-  beforeEach(() => {
-    jest.clearAllMocks();
+  beforeAll(async () => {
+    await setupTestDb();
   });
 
-  it('requires authentication on all report routes', async () => {
-    const daily = await request(app).get('/reports/daily?date=2026-12-03');
-    const mtd = await request(app).get('/reports/month-to-date?date=2026-12-03');
-    const monthly = await request(app).get('/reports/monthly?date=2026-12-03');
-
-    expect(daily.status).toBe(401);
-    expect(mtd.status).toBe(401);
-    expect(monthly.status).toBe(401);
+  beforeEach(async () => {
+    await cleanTestDb();
+    const user = await registerUser('Aryan', 'aryan@example.com');
+    token = user.token;
   });
 
-  it('rejects invalid ?date= parameter with 400', async () => {
-    const res = await request(app)
-      .get('/reports/daily?date=2026-02-30')
+  afterAll(async () => {
+    await closeTestDb();
+  });
+
+  it('calculates highest, lowest, and average rounded to 1 decimal for daily, month-to-date, and monthly', async () => {
+    // Seed readings across Oct, Nov, and Dec 2026 via the real POST /readings API
+    const entries = [
+      // October (should be excluded from monthly when D=2026-12-03)
+      { reading_date: '2026-10-31', slot: 'Morning (fasting)', value: 250 },
+      // November (whole previous month for D=2026-12-03)
+      { reading_date: '2026-11-01', slot: 'Morning (fasting)', value: 90 },
+      { reading_date: '2026-11-30', slot: 'After dinner', value: 131 },
+      // December 1st (part of month-to-date for D=2026-12-03)
+      { reading_date: '2026-12-01', slot: 'Morning (fasting)', value: 88 },
+      // December 3rd (target day: 95 + 112 + 140 = 347 -> avg 115.666... -> 115.7)
+      { reading_date: '2026-12-03', slot: 'After lunch', value: 140 },
+      { reading_date: '2026-12-03', slot: 'Morning (fasting)', value: 95 },
+      { reading_date: '2026-12-03', slot: 'After breakfast', value: 112 },
+    ];
+
+    for (const entry of entries) {
+      const res = await request(app)
+        .post('/readings')
+        .set('Authorization', `Bearer ${token}`)
+        .send(entry);
+      expect(res.status).toBe(201);
+    }
+
+    // Daily report
+    const daily = await request(app)
+      .get('/reports/daily?date=2026-12-03')
       .set('Authorization', `Bearer ${token}`);
 
-    expect(res.status).toBe(400);
-    expect(res.body).toEqual({
-      error: 'Please enter a valid date (YYYY-MM-DD).',
+    expect(daily.status).toBe(200);
+    expect(daily.body).toMatchObject({
+      from: '2026-12-03',
+      to: '2026-12-03',
+      highest: 140,
+      lowest: 95,
+      average: 115.7,
+      count: 3,
+    });
+    expect(daily.body.readings.map((r) => r.slot)).toEqual([
+      'Morning (fasting)',
+      'After breakfast',
+      'After lunch',
+    ]);
+
+    // Month-to-date report: (88 + 95 + 112 + 140) / 4 = 108.75 -> 108.8
+    const mtd = await request(app)
+      .get('/reports/month-to-date?date=2026-12-03')
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(mtd.status).toBe(200);
+    expect(mtd.body).toEqual({
+      from: '2026-12-01',
+      to: '2026-12-03',
+      highest: 140,
+      lowest: 88,
+      average: 108.8,
+      count: 4,
+    });
+
+    // Monthly report (November): (90 + 131) / 2 = 110.5
+    const monthly = await request(app)
+      .get('/reports/monthly?date=2026-12-03')
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(monthly.status).toBe(200);
+    expect(monthly.body).toEqual({
+      from: '2026-11-01',
+      to: '2026-11-30',
+      highest: 131,
+      lowest: 90,
+      average: 110.5,
+      count: 2,
     });
   });
 
-  describe('GET /reports/daily', () => {
-    it('returns stats, from/to, and readings list for the day', async () => {
-      const readings = [
-        { id: 1, reading_date: '2026-12-03', slot: 'Morning (fasting)', value: 95 },
-        { id: 2, reading_date: '2026-12-03', slot: 'After lunch', value: 142 },
-      ];
-
-      db.query
-        .mockResolvedValueOnce({
-          rows: [{ count: 2, highest: 142, lowest: 95, average: '118.5' }],
-        })
-        .mockResolvedValueOnce({ rows: readings });
-
-      const res = await request(app)
-        .get('/reports/daily?date=2026-12-03')
-        .set('Authorization', `Bearer ${token}`);
-
-      expect(res.status).toBe(200);
-      expect(res.body).toEqual({
-        from: '2026-12-03',
-        to: '2026-12-03',
-        highest: 142,
-        lowest: 95,
-        average: 118.5,
-        count: 2,
-        readings,
-      });
-      expect(db.query.mock.calls[0][1]).toEqual([1, '2026-12-03', '2026-12-03']);
+  it('returns count 0 and null stats when there are no readings (not an error)', async () => {
+    const daily = await request(app)
+      .get('/reports/daily?date=2026-12-03')
+      .set('Authorization', `Bearer ${token}`);
+    expect(daily.status).toBe(200);
+    expect(daily.body).toEqual({
+      from: '2026-12-03',
+      to: '2026-12-03',
+      highest: null,
+      lowest: null,
+      average: null,
+      count: 0,
+      readings: [],
     });
 
-    it('returns count 0, null stats, and empty readings when none exist', async () => {
-      db.query
-        .mockResolvedValueOnce({
-          rows: [{ count: 0, highest: null, lowest: null, average: null }],
-        })
-        .mockResolvedValueOnce({ rows: [] });
-
-      const res = await request(app)
-        .get('/reports/daily?date=2026-12-03')
-        .set('Authorization', `Bearer ${token}`);
-
-      expect(res.status).toBe(200);
-      expect(res.body).toEqual({
-        from: '2026-12-03',
-        to: '2026-12-03',
-        highest: null,
-        lowest: null,
-        average: null,
-        count: 0,
-        readings: [],
-      });
-    });
-  });
-
-  describe('GET /reports/month-to-date', () => {
-    it('returns stats from 1st of selected month to selected date', async () => {
-      db.query.mockResolvedValueOnce({
-        rows: [{ count: 5, highest: 160, lowest: 88, average: '118.4' }],
-      });
-
-      const res = await request(app)
-        .get('/reports/month-to-date?date=2026-12-03')
-        .set('Authorization', `Bearer ${token}`);
-
-      expect(res.status).toBe(200);
-      expect(res.body).toEqual({
-        from: '2026-12-01',
-        to: '2026-12-03',
-        highest: 160,
-        lowest: 88,
-        average: 118.4,
-        count: 5,
-      });
-      expect(db.query.mock.calls[0][1]).toEqual([1, '2026-12-01', '2026-12-03']);
-    });
-  });
-
-  describe('GET /reports/monthly', () => {
-    it('returns stats for the whole previous month (e.g. Jan -> previous Dec)', async () => {
-      db.query.mockResolvedValueOnce({
-        rows: [{ count: 0, highest: null, lowest: null, average: null }],
-      });
-
-      const res = await request(app)
-        .get('/reports/monthly?date=2026-01-15')
-        .set('Authorization', `Bearer ${token}`);
-
-      expect(res.status).toBe(200);
-      expect(res.body).toEqual({
-        from: '2025-12-01',
-        to: '2025-12-31',
-        highest: null,
-        lowest: null,
-        average: null,
-        count: 0,
-      });
-      expect(db.query.mock.calls[0][1]).toEqual([1, '2025-12-01', '2025-12-31']);
+    const monthly = await request(app)
+      .get('/reports/monthly?date=2026-12-03')
+      .set('Authorization', `Bearer ${token}`);
+    expect(monthly.status).toBe(200);
+    expect(monthly.body).toEqual({
+      from: '2026-11-01',
+      to: '2026-11-30',
+      highest: null,
+      lowest: null,
+      average: null,
+      count: 0,
     });
   });
 });

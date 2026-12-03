@@ -5,7 +5,11 @@ const { Pool } = require('pg');
 // Load environment variables from the root sweety/.env file
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
-const connectionString = process.env.DATABASE_URL || '';
+// In test mode (Jest sets NODE_ENV=test), strictly use TEST_DATABASE_URL so tests
+// never accidentally truncate or mutate your development/production database.
+const isTestEnv = process.env.NODE_ENV === 'test';
+const connectionString =
+  (isTestEnv ? process.env.TEST_DATABASE_URL : process.env.DATABASE_URL) || '';
 
 // Managed cloud Postgres providers like Supabase require SSL for remote connections,
 // while local/Docker Postgres usually runs without SSL. Enable SSL automatically for

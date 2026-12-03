@@ -18,13 +18,33 @@ const READING_COLUMNS = `
 `;
 
 /**
- * Checks database-backed daily limits in order:
- * 5. Only one reading per slot per day per user (409 Conflict)
- * 6. Max 4 readings per day per user (400 Bad Request)
+ * Checks database-backed daily limits:
+ * - Max 4 readings per day per user (400 Bad Request)
+ * - Only one reading per slot per day per user (409 Conflict)
+ *
+ * Note: We check max-4 before duplicate-slot because there are only 4 valid slots;
+ * if duplicate-slot ran first, trying to add a 5th reading on a full day would always
+ * return 409 duplicate-slot and "You can add only 4 readings per day." would be unreachable.
  * When updating an existing reading, excludeId ignores that row itself.
  */
 async function checkDailyConstraints(userId, readingDate, slot, excludeId = null) {
-  // 5. Duplicate slot check
+  // Max 4 readings per day check
+  const countQuery = excludeId
+    ? `SELECT COUNT(*)::int AS count FROM readings
+       WHERE user_id = $1 AND reading_date = $2 AND id <> $3`
+    : `SELECT COUNT(*)::int AS count FROM readings
+       WHERE user_id = $1 AND reading_date = $2`;
+
+  const countParams = excludeId
+    ? [userId, readingDate, excludeId]
+    : [userId, readingDate];
+
+  const countResult = await db.query(countQuery, countParams);
+  if (countResult.rows[0].count >= 4) {
+    throw new AppError('You can add only 4 readings per day.', 400);
+  }
+
+  // Duplicate slot check
   const duplicateQuery = excludeId
     ? `SELECT id FROM readings
        WHERE user_id = $1 AND reading_date = $2 AND slot = $3 AND id <> $4`
@@ -41,22 +61,6 @@ async function checkDailyConstraints(userId, readingDate, slot, excludeId = null
       `You already have an ${slot} reading for this date.`,
       409
     );
-  }
-
-  // 6. Max 4 readings per day check
-  const countQuery = excludeId
-    ? `SELECT COUNT(*)::int AS count FROM readings
-       WHERE user_id = $1 AND reading_date = $2 AND id <> $3`
-    : `SELECT COUNT(*)::int AS count FROM readings
-       WHERE user_id = $1 AND reading_date = $2`;
-
-  const countParams = excludeId
-    ? [userId, readingDate, excludeId]
-    : [userId, readingDate];
-
-  const countResult = await db.query(countQuery, countParams);
-  if (countResult.rows[0].count >= 4) {
-    throw new AppError('You can add only 4 readings per day.', 400);
   }
 }
 
