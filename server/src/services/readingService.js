@@ -94,8 +94,8 @@ async function listReadings(userId, queryParams = {}) {
   if (!Number.isInteger(page) || page < 1) {
     throw new AppError('Page must be a positive integer.', 400);
   }
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-    throw new AppError('Limit must be a whole number between 1 and 100.', 400);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+    throw new AppError('Limit must be a whole number between 1 and 200.', 400);
   }
 
   const conditions = ['user_id = $1'];
@@ -108,6 +108,24 @@ async function listReadings(userId, queryParams = {}) {
     }
     params.push(dateFilter);
     conditions.push(`reading_date = $${params.length}`);
+  }
+
+  if (queryParams.from !== undefined && queryParams.from !== '') {
+    const fromFilter = String(queryParams.from).trim();
+    if (!isValidDateString(fromFilter)) {
+      throw new AppError('Please enter a valid date (YYYY-MM-DD).', 400);
+    }
+    params.push(fromFilter);
+    conditions.push(`reading_date >= $${params.length}`);
+  }
+
+  if (queryParams.to !== undefined && queryParams.to !== '') {
+    const toFilter = String(queryParams.to).trim();
+    if (!isValidDateString(toFilter)) {
+      throw new AppError('Please enter a valid date (YYYY-MM-DD).', 400);
+    }
+    params.push(toFilter);
+    conditions.push(`reading_date <= $${params.length}`);
   }
 
   const whereClause = conditions.join(' AND ');

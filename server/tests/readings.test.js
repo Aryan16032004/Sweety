@@ -247,5 +247,25 @@ describe('Readings integration tests', () => {
       expect(editRes.status).toBe(200);
       expect(editRes.body.value).toBe(105);
     });
+
+    it('supports filtering GET /readings by from and to date range', async () => {
+      await request(app)
+        .post('/readings')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .send({ value: 90, slot: 'Morning (fasting)', reading_date: '2026-11-30' });
+
+      await request(app)
+        .post('/readings')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .send({ value: 110, slot: 'Morning (fasting)', reading_date: '2026-12-01' });
+
+      const rangeRes = await request(app)
+        .get('/readings?from=2026-12-01&to=2026-12-31&limit=200')
+        .set('Authorization', `Bearer ${tokenA}`);
+
+      expect(rangeRes.status).toBe(200);
+      expect(rangeRes.body.total).toBe(1);
+      expect(rangeRes.body.data[0].reading_date).toBe('2026-12-01');
+    });
   });
 });

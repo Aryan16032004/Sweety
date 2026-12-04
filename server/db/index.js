@@ -19,7 +19,11 @@ const isLocalDb =
   connectionString.includes('127.0.0.1');
 
 const useSsl =
-  process.env.DB_SSL === 'true' || (connectionString !== '' && !isLocalDb);
+  process.env.DB_SSL === 'true'
+    ? true
+    : process.env.DB_SSL === 'false'
+      ? false
+      : connectionString !== '' && !isLocalDb;
 
 // Using a Pool instead of a single Client lets our Express server reuse
 // database connections safely across concurrent requests.
