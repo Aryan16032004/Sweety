@@ -17,10 +17,15 @@ const errorHandler = require('./middleware/errorHandler');
 // This lets Supertest import `app` directly in tests without starting a live network port.
 const app = express();
 
-// Allow requests from our React frontend
+// Allow requests from our React frontend (strip trailing slashes and support comma-separated origins)
+const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
+  .split(',')
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin: allowedOrigins,
   })
 );
 
