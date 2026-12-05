@@ -5,10 +5,14 @@ const {
   isValidDateString,
 } = require('../validators/readingValidator');
 const {
+  formatDate,
   getDailyRange,
+  getDaysInMonth,
   getMonthToDateRange,
   getMonthlyRange,
+  parseDateParts,
 } = require('../../utils/dateRanges');
+const { buildChartData } = require('../../utils/chartData');
 
 /**
  * Resolves and validates the optional ?date=YYYY-MM-DD query parameter.
@@ -136,8 +140,40 @@ async function getMonthlyReport(userId, dateParam) {
   };
 }
 
+/**
+ * Monthly chart data: returns one entry per day of the selected date's month
+ * (1st to last day) with one field per meal slot (null when missing).
+ */
+async function getMonthlyChartReport(userId, dateParam) {
+  const targetDate = resolveTargetDate(dateParam);
+  const { year, month } = parseDateParts(targetDate);
+  const lastDay = getDaysInMonth(year, month);
+  const from = formatDate(year, month, 1);
+  const to = formatDate(year, month, lastDay);
+
+  // Select TO_CHAR(reading_date, 'YYYY-MM-DD') so pg does not shift DATE into a JS Date
+  const result = await db.query(
+    `SELECT
+       TO_CHAR(reading_date, 'YYYY-MM-DD') AS reading_date,
+       slot,
+       value
+     FROM readings
+     WHERE user_id = $1
+       AND reading_date BETWEEN $2 AND $3
+     ORDER BY reading_date`,
+    [userId, from, to]
+  );
+
+  return {
+    from,
+    to,
+    data: buildChartData(year, month, result.rows),
+  };
+}
+
 module.exports = {
   getDailyReport,
   getMonthToDateReport,
   getMonthlyReport,
+  getMonthlyChartReport,
 };

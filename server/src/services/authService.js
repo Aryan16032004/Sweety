@@ -5,9 +5,10 @@ const AppError = require('../utils/AppError');
 
 const SALT_ROUNDS = 10;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ALLOWED_ROLES = ['patient', 'doctor'];
 
 /**
- * Signs a JWT containing the user's id and email.
+ * Signs a JWT containing the user's id, email, and role.
  * Throws if JWT_SECRET is missing so we never sign tokens with a hardcoded fallback secret.
  */
 function createToken(user) {
@@ -17,16 +18,16 @@ function createToken(user) {
   }
 
   return jwt.sign(
-    { userId: user.id, email: user.email },
+    { userId: user.id, email: user.email, role: user.role },
     secret,
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
   );
 }
 
 /**
- * Registers a new user after validating name, email, and password.
+ * Registers a new user (patient by default, or doctor) after validating inputs.
  */
-async function register({ name, email, password }) {
+async function register({ name, email, password, role = 'patient' }) {
   const trimmedName = typeof name === 'string' ? name.trim() : '';
   if (!trimmedName) {
     throw new AppError('Name is required.', 400);
@@ -39,6 +40,11 @@ async function register({ name, email, password }) {
 
   if (typeof password !== 'string' || password.length < 8) {
     throw new AppError('Password must be at least 8 characters long.', 400);
+  }
+
+  const normalizedRole = typeof role === 'string' ? role.trim().toLowerCase() : 'patient';
+  if (!ALLOWED_ROLES.includes(normalizedRole)) {
+    throw new AppError('Role must be patient or doctor.', 400);
   }
 
   // Check for existing email before hashing to fail fast with a clear message
@@ -55,10 +61,10 @@ async function register({ name, email, password }) {
 
   // Explicitly select safe columns in RETURNING so password_hash is never returned
   const result = await db.query(
-    `INSERT INTO users (name, email, password_hash)
-     VALUES ($1, $2, $3)
-     RETURNING id, name, email, created_at`,
-    [trimmedName, normalizedEmail, passwordHash]
+    `INSERT INTO users (name, email, password_hash, role)
+     VALUES ($1, $2, $3, $4)
+     RETURNING id, name, email, role, created_at`,
+    [trimmedName, normalizedEmail, passwordHash, normalizedRole]
   );
 
   const user = result.rows[0];
@@ -77,7 +83,7 @@ async function login({ email, password }) {
   }
 
   const result = await db.query(
-    'SELECT id, name, email, password_hash, created_at FROM users WHERE email = $1',
+    'SELECT id, name, email, role, password_hash, created_at FROM users WHERE email = $1',
     [normalizedEmail]
   );
 
@@ -97,6 +103,7 @@ async function login({ email, password }) {
     id: row.id,
     name: row.name,
     email: row.email,
+    role: row.role,
     created_at: row.created_at,
   };
 

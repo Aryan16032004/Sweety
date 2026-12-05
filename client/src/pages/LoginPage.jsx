@@ -3,7 +3,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 export default function LoginPage() {
-  const { isAuthenticated, login } = useAuth();
+  const { isAuthenticated, user, login } = useAuth();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState('');
@@ -12,7 +12,7 @@ export default function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (isAuthenticated) {
-    return <Navigate to="/" replace />;
+    return <Navigate to={user?.role === 'doctor' ? '/doctor' : '/'} replace />;
   }
 
   const handleSubmit = async (e) => {
@@ -21,8 +21,10 @@ export default function LoginPage() {
     setIsSubmitting(true);
 
     try {
-      await login(email, password);
-      navigate('/', { replace: true });
+      const loggedInUser = await login(email, password);
+      navigate(loggedInUser?.role === 'doctor' ? '/doctor' : '/', {
+        replace: true,
+      });
     } catch (err) {
       setError(
         err.response?.data?.error || 'Unable to sign in. Please try again.'
@@ -32,11 +34,24 @@ export default function LoginPage() {
     }
   };
 
+  const fillDemoAccount = (demoEmail, demoPassword) => {
+    setError('');
+    setEmail(demoEmail);
+    setPassword(demoPassword);
+  };
+
   return (
     <main className="auth-container">
       <div className="card auth-card">
-        <h1>Sweety</h1>
-        <p className="subtitle">Sign in to track your blood glucose</p>
+        <div className="auth-brand">
+          <span className="brand-mark brand-mark-lg" aria-hidden="true">
+            S
+          </span>
+          <div>
+            <h1>Sweety</h1>
+            <p className="subtitle">Blood glucose tracker</p>
+          </div>
+        </div>
 
         {error && (
           <div className="error-alert" role="alert">
@@ -77,6 +92,26 @@ export default function LoginPage() {
             {isSubmitting ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
+
+        <div className="demo-box">
+          <span className="demo-label">Quick fill seeded accounts:</span>
+          <div className="demo-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => fillDemoAccount('demo@sweety.com', 'Demo@1234')}
+            >
+              Demo Patient
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => fillDemoAccount('doctor@sweety.com', 'Doctor@1234')}
+            >
+              Demo Doctor
+            </button>
+          </div>
+        </div>
 
         <p className="auth-footer">
           Don&apos;t have an account? <Link to="/register">Create one</Link>

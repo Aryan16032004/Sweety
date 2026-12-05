@@ -10,5 +10,6 @@ router.use(authMiddleware);
 router.get('/daily', reportController.getDaily);
 router.get('/month-to-date', reportController.getMonthToDate);
 router.get('/monthly', reportController.getMonthly);
+router.get('/chart', reportController.getChart);
 
 module.exports = router;

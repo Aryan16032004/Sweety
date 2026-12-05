@@ -134,4 +134,31 @@ describe('Reports integration tests', () => {
       count: 0,
     });
   });
+
+  it('GET /reports/chart returns { from, to, data } with one object per day of the month', async () => {
+    const unauth = await request(app).get('/reports/chart?date=2026-12-03');
+    expect(unauth.status).toBe(401);
+
+    await request(app)
+      .post('/readings')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ reading_date: '2026-12-03', slot: 'Morning (fasting)', value: 102 });
+
+    const res = await request(app)
+      .get('/reports/chart?date=2026-12-03')
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.from).toBe('2026-12-01');
+    expect(res.body.to).toBe('2026-12-31');
+    expect(res.body.data).toHaveLength(31);
+    expect(res.body.data[2]).toEqual({
+      day: 3,
+      date: '2026-12-03',
+      morning: 102,
+      afterBreakfast: null,
+      afterLunch: null,
+      afterDinner: null,
+    });
+  });
 });

@@ -33,8 +33,21 @@ async function getMonthly(req, res, next) {
   }
 }
 
+async function getChart(req, res, next) {
+  try {
+    const report = await reportService.getMonthlyChartReport(
+      req.user.id,
+      req.query.date
+    );
+    return res.status(200).json(report);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   getDaily,
   getMonthToDate,
   getMonthly,
+  getChart,
 };

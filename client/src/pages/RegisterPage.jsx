@@ -3,17 +3,18 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 export default function RegisterPage() {
-  const { isAuthenticated, register } = useAuth();
+  const { isAuthenticated, user, register } = useAuth();
   const navigate = useNavigate();
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [role, setRole] = useState('patient');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (isAuthenticated) {
-    return <Navigate to="/" replace />;
+    return <Navigate to={user?.role === 'doctor' ? '/doctor' : '/'} replace />;
   }
 
   const handleSubmit = async (e) => {
@@ -22,8 +23,10 @@ export default function RegisterPage() {
     setIsSubmitting(true);
 
     try {
-      await register(name, email, password);
-      navigate('/', { replace: true });
+      const createdUser = await register(name, email, password, role);
+      navigate(createdUser?.role === 'doctor' ? '/doctor' : '/', {
+        replace: true,
+      });
     } catch (err) {
       setError(
         err.response?.data?.error || 'Unable to register. Please try again.'
@@ -36,8 +39,15 @@ export default function RegisterPage() {
   return (
     <main className="auth-container">
       <div className="card auth-card">
-        <h1>Create Account</h1>
-        <p className="subtitle">Start logging your daily glucose readings</p>
+        <div className="auth-brand">
+          <span className="brand-mark brand-mark-lg" aria-hidden="true">
+            S
+          </span>
+          <div>
+            <h1>Create Account</h1>
+            <p className="subtitle">Join Sweety as a patient or doctor</p>
+          </div>
+        </div>
 
         {error && (
           <div className="error-alert" role="alert">
@@ -80,6 +90,18 @@ export default function RegisterPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="register-role">Account Role</label>
+            <select
+              id="register-role"
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+            >
+              <option value="patient">Patient (track my glucose)</option>
+              <option value="doctor">Doctor (view assigned patients)</option>
+            </select>
           </div>
 
           <button

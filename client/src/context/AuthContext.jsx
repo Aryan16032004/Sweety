@@ -46,8 +46,13 @@ export function AuthProvider({ children }) {
     return response.data.user;
   };
 
-  const register = async (name, email, password) => {
-    const response = await api.post('/auth/register', { name, email, password });
+  const register = async (name, email, password, role = 'patient') => {
+    const response = await api.post('/auth/register', {
+      name,
+      email,
+      password,
+      role,
+    });
     saveSession(response.data.token, response.data.user);
     return response.data.user;
   };

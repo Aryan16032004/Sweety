@@ -3,7 +3,7 @@ const path = require('path');
 const { pool } = require('../../db');
 
 /**
- * Ensures TEST_DATABASE_URL is configured and applies 001_init.sql to the test database.
+ * Ensures TEST_DATABASE_URL is configured and applies all SQL migrations in server/db/.
  * Note: Jest runs suites sequentially (--runInBand) so table truncation never races across files.
  */
 async function setupTestDb() {
@@ -13,16 +13,25 @@ async function setupTestDb() {
     );
   }
 
-  const migrationPath = path.resolve(__dirname, '../../db/001_init.sql');
-  const sql = fs.readFileSync(migrationPath, 'utf8');
-  await pool.query(sql);
+  const dbDir = path.resolve(__dirname, '../../db');
+  const migrationFiles = fs
+    .readdirSync(dbDir)
+    .filter((file) => file.endsWith('.sql'))
+    .sort();
+
+  for (const file of migrationFiles) {
+    const sql = fs.readFileSync(path.join(dbDir, file), 'utf8');
+    await pool.query(sql);
+  }
 }
 
 /**
  * Clears all rows and resets serial IDs between tests for complete test isolation.
  */
 async function cleanTestDb() {
-  await pool.query('TRUNCATE TABLE readings, users RESTART IDENTITY CASCADE');
+  await pool.query(
+    'TRUNCATE TABLE doctor_patients, readings, users RESTART IDENTITY CASCADE'
+  );
 }
 
 /**

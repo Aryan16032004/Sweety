@@ -24,10 +24,11 @@ function authMiddleware(req, res, next) {
 
   try {
     const decoded = jwt.verify(token, jwtSecret);
-    // Attach minimal user identity onto req.user so downstream handlers only access this user's data
+    // Attach user identity and role onto req.user so downstream handlers enforce ownership/RBAC
     req.user = {
       id: decoded.userId,
       email: decoded.email,
+      role: decoded.role || 'patient',
     };
     return next();
   } catch (err) {
